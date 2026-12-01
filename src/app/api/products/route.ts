@@ -1,9 +1,11 @@
 import { randomUUID } from "node:crypto";
 import { getAdminSessionUser } from "@/lib/session";
 import { readJsonEntity, writeJsonEntity } from "@/lib/drive-json-store";
+import { hasDuplicateProductSku } from "@/lib/product-sku";
 
 export type ProductRecord = {
   idproducto: string;
+  sku?: string;
   descripcion: string;
   Valor: number;
   fecha_modificacion: string;
@@ -11,6 +13,7 @@ export type ProductRecord = {
 };
 
 type ProductPayload = {
+  sku?: unknown;
   descripcion?: unknown;
   Valor?: unknown;
 };
@@ -23,9 +26,17 @@ function parseProductPayload(payload: unknown) {
     ? productPayload.descripcion.trim()
     : "";
   const Valor = typeof productPayload.Valor === "number" ? productPayload.Valor : Number.NaN;
+  const hasSku = Object.prototype.hasOwnProperty.call(productPayload, "sku");
+  const sku = typeof productPayload.sku === "string" ? productPayload.sku.trim() : "";
 
-  if (!descripcion || descripcion.length > 160 || !Number.isFinite(Valor) || Valor < 0) return null;
-  return { descripcion, Valor };
+  if (
+    !descripcion ||
+    descripcion.length > 160 ||
+    !Number.isFinite(Valor) ||
+    Valor < 0 ||
+    (hasSku && (typeof productPayload.sku !== "string" || sku.length > 100))
+  ) return null;
+  return { descripcion, Valor, ...(hasSku ? { sku } : {}) };
 }
 
 export async function GET() {
@@ -57,6 +68,10 @@ export async function POST(request: Request) {
 
   try {
     const items = await readJsonEntity<ProductRecord[]>("productos.json", async () => []);
+    if (input.sku && hasDuplicateProductSku(items, input.sku)) {
+      return Response.json({ message: "Ya existe un producto con ese SKU." }, { status: 409 });
+    }
+
     const product: ProductRecord = {
       idproducto: randomUUID(),
       ...input,

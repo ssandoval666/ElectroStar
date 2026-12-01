@@ -5,6 +5,7 @@ import { useCallback, useEffect, useRef, useState, type ChangeEvent, type FormEv
 
 type Product = {
   idproducto: string;
+  sku?: string;
   descripcion: string;
   Valor: number;
   fecha_modificacion: string;
@@ -12,6 +13,7 @@ type Product = {
 };
 
 type ProductForm = {
+  sku: string;
   descripcion: string;
   Valor: string;
 };
@@ -22,11 +24,12 @@ type ProductReferences = {
   stock: Array<{ idproducto: string; cantidad: number }>;
 };
 
-const emptyForm: ProductForm = { descripcion: "", Valor: "" };
+const emptyForm: ProductForm = { sku: "", descripcion: "", Valor: "" };
 const currencyFormatter = new Intl.NumberFormat("es-AR", {
   style: "currency",
   currency: "ARS",
   minimumFractionDigits: 2,
+  maximumFractionDigits: 4,
 });
 
 export default function ProductsAdmin() {
@@ -90,7 +93,7 @@ export default function ProductsAdmin() {
 
   function startEdit(product: Product) {
     setEditingId(product.idproducto);
-    setForm({ descripcion: product.descripcion, Valor: String(product.Valor) });
+    setForm({ sku: product.sku ?? "", descripcion: product.descripcion, Valor: String(product.Valor) });
     setError("");
     setNotice("");
     setFormOpen(true);
@@ -143,7 +146,7 @@ export default function ProductsAdmin() {
       const response = await fetch(editingId ? `/api/products/${editingId}` : "/api/products", {
         method: editingId ? "PATCH" : "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ descripcion: form.descripcion, Valor: Number(form.Valor) }),
+        body: JSON.stringify({ sku: form.sku, descripcion: form.descripcion, Valor: Number(form.Valor) }),
       });
       const result = await response.json();
       if (!response.ok) throw new Error(result.message ?? "No se pudo guardar el producto.");
@@ -206,7 +209,7 @@ export default function ProductsAdmin() {
   }
 
   const filteredProducts = products.filter((product) =>
-    product.descripcion.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase()),
+    `${product.sku ?? ""} ${product.descripcion}`.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase()),
   );
 
   return (
@@ -215,10 +218,10 @@ export default function ProductsAdmin() {
         <div>
           <span className="eyebrow">ADMINISTRACIÓN DEL SISTEMA</span>
           <h1>Productos</h1>
-          <p>Gestioná los productos y servicios disponibles.</p>
+          <p>Importá archivos Excel .xlsx con SKU, producto y precio actual. Los SKU existentes se actualizan; los demás productos se conservan.</p>
         </div>
         <div className="products-header-actions">
-          <input accept="*/*" aria-label="Archivo para importar productos" className="visually-hidden" onChange={importProducts} ref={importFileInput} type="file" />
+          <input accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" aria-label="Archivo Excel para importar productos" className="visually-hidden" onChange={importProducts} ref={importFileInput} type="file" />
           <button className="users-import-button" disabled={importing} onClick={() => importFileInput.current?.click()} type="button">
             {importing ? <LoaderCircle aria-hidden="true" className="loading-spinner" size={16} /> : <FileUp size={16} />} {importing ? "Enviando archivo..." : "Importar productos"}
           </button>
@@ -230,7 +233,7 @@ export default function ProductsAdmin() {
 
       {formOpen && (
         <ProductModal
-          description="Completá la descripción y el valor del producto o servicio."
+          description="Completá el SKU (opcional), la descripción y el valor del producto o servicio."
           onClose={closeForm}
           title={editingId ? "Editar producto" : "Nuevo producto"}
           variant={error ? "error" : "info"}
@@ -238,12 +241,16 @@ export default function ProductsAdmin() {
           <form className="product-editor" onSubmit={submitForm}>
             <div className="product-editor-fields">
               <label>
+                <span>SKU</span>
+                <input maxLength={100} onChange={(event) => setForm((value) => ({ ...value, sku: event.target.value }))} value={form.sku} />
+              </label>
+              <label>
                 <span>Descripción</span>
                 <input autoFocus maxLength={160} onChange={(event) => setForm((value) => ({ ...value, descripcion: event.target.value }))} required value={form.descripcion} />
               </label>
               <label>
                 <span>Valor</span>
-                <input min="0" onChange={(event) => setForm((value) => ({ ...value, Valor: event.target.value }))} required step="0.01" type="number" value={form.Valor} />
+                <input min="0" onChange={(event) => setForm((value) => ({ ...value, Valor: event.target.value }))} required step="0.0001" type="number" value={form.Valor} />
               </label>
             </div>
             {error && <p className="users-message users-message-error" role="alert">{error}</p>}
@@ -291,14 +298,15 @@ export default function ProductsAdmin() {
         <span>{products.length} {products.length === 1 ? "producto" : "productos"}</span>
       </div>
 
-      <div aria-busy={loading} className="users-table-scroll">
+      <div aria-busy={loading} className="users-table-scroll products-table-scroll">
         <table className="users-table products-table">
-          <thead><tr><th>Descripción</th><th>Valor</th><th><span className="visually-hidden">Acciones</span></th></tr></thead>
+          <thead><tr><th>SKU</th><th>Descripción</th><th>Valor</th><th><span className="visually-hidden">Acciones</span></th></tr></thead>
           <tbody>
             {loading ? (
-              <tr><td className="users-empty" colSpan={3}><span className="table-loading" role="status"><LoaderCircle aria-hidden="true" className="loading-spinner" size={17} /> Cargando productos...</span></td></tr>
+              <tr><td className="users-empty" colSpan={4}><span className="table-loading" role="status"><LoaderCircle aria-hidden="true" className="loading-spinner" size={17} /> Cargando productos...</span></td></tr>
             ) : filteredProducts.length ? filteredProducts.map((product) => (
               <tr key={product.idproducto}>
+                <td className="product-sku">{product.sku || "—"}</td>
                 <td><strong className="product-description">{product.descripcion}</strong></td>
                 <td className="product-value">{currencyFormatter.format(product.Valor)}</td>
                 <td><div className="users-row-actions">
@@ -307,7 +315,7 @@ export default function ProductsAdmin() {
                 </div></td>
               </tr>
             )) : (
-              <tr><td className="users-empty" colSpan={3}>{query ? "No hay productos que coincidan con la búsqueda." : "Todavía no hay productos."}</td></tr>
+              <tr><td className="users-empty" colSpan={4}>{query ? "No hay productos que coincidan con la búsqueda." : "Todavía no hay productos."}</td></tr>
             )}
           </tbody>
         </table>

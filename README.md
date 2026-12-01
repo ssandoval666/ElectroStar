@@ -102,7 +102,7 @@ Los presupuestos admiten secciones separadas de productos y servicios. Las líne
 
 El perfil `Admin` puede crear, consultar y editar productos y servicios. Antes de borrar un producto, la aplicación consulta sus referencias y muestra los presupuestos y órdenes de trabajo que lo utilizan. Si existe alguna referencia, el borrado se bloquea tanto en la interfaz como en la API.
 
-La pantalla permite seleccionar un archivo para importar, pero el formato de importación todavía no está implementado: `POST /api/products/import` responde `501` y no modifica los datos.
+La pantalla permite importar archivos Excel `.xlsx` con la hoja `Actualizador Masivo` y las columnas `SKU`, `Producto (ref.)` y `Precio actual (ref.)`. El SKU se guarda como campo del producto, separado del identificador interno. Los SKU existentes se actualizan y los nuevos se agregan; los productos que no aparecen en el archivo se conservan. La importación valida todas las filas antes de guardar y no aplica cambios si encuentra errores.
 
 ### Presupuestos
 
@@ -160,7 +160,7 @@ Las rutas de administración requieren una sesión `Admin` y responden `403` si 
 | `GET /api/products/:idproducto` | Admin | Consulta las referencias de presupuestos, órdenes de trabajo y stock de un producto. |
 | `PATCH /api/products/:idproducto` | Admin | Modifica un producto o servicio. |
 | `DELETE /api/products/:idproducto` | Admin | Elimina solo si no tiene referencias. |
-| `POST /api/products/import` | Admin | Endpoint reservado; devuelve `501` mientras no se defina el formato. |
+| `POST /api/products/import` | Admin | Importa un Excel `.xlsx`; actualiza productos por SKU y agrega los nuevos. |
 | `GET /api/stock` | Admin | Lista las cantidades registradas y los productos del catálogo. |
 | `POST /api/stock` | Admin | Registra un producto del catálogo con su cantidad disponible. |
 | `PATCH /api/stock/:idproducto` | Admin | Actualiza la cantidad disponible de un producto. |
