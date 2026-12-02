@@ -4,12 +4,15 @@ import { useEffect, useState, type FormEvent } from "react";
 import { Download, LoaderCircle, MapPin, Pencil, Search, X } from "lucide-react";
 import SignaturePad from "@/app/signature-pad";
 import type { SignaturePoint, WorkOrderStatus, WorkOrderView } from "@/lib/work-orders";
+import { WORK_ORDER_CALENDAR_DURATION_MINUTES } from "@/lib/calendar";
+import { isWarrantyMonths, WARRANTY_MONTH_OPTIONS, type WarrantyMonths } from "@/lib/work-order-warranty";
 
 type ManagedUser = { idusuario: string; usuario: string; perfil: string };
 type WorkOrderForm = {
   tareas: string;
   direccion: string;
   fecha_programada: string;
+  hora_programada: string;
   usuario_asignado: string;
   estado: WorkOrderStatus;
 };
@@ -18,6 +21,8 @@ type SignatureFlow = {
   adminForm: WorkOrderForm | null;
   step: 1 | 2;
   clientStrokes?: SignaturePoint[][];
+  responsibleStrokes?: SignaturePoint[][];
+  warrantyMonths?: WarrantyMonths | "";
 };
 
 const statusLabels: Record<WorkOrderStatus, string> = {
@@ -99,6 +104,7 @@ export default function WorkOrdersAdmin({ isAdmin }: { isAdmin: boolean }) {
       tareas: workOrder.tareas,
       direccion: workOrder.direccion,
       fecha_programada: workOrder.fecha_programada,
+      hora_programada: workOrder.hora_programada ?? "",
       usuario_asignado: workOrder.usuario_asignado,
       estado: workOrder.estado,
     });
@@ -109,7 +115,7 @@ export default function WorkOrdersAdmin({ isAdmin }: { isAdmin: boolean }) {
     if (estado === "completada" && workOrder.estado !== "completada") {
       setError("");
       setNotice("");
-      setSignatureFlow({ workOrder, adminForm: null, step: 1 });
+      setSignatureFlow({ workOrder, adminForm: null, step: 1, warrantyMonths: "" });
       return;
     }
     setUpdatingId(workOrder.id);
@@ -138,7 +144,7 @@ export default function WorkOrdersAdmin({ isAdmin }: { isAdmin: boolean }) {
     if (form.estado === "completada" && selected.estado !== "completada") {
       setError("");
       setNotice("");
-      setSignatureFlow({ workOrder: selected, adminForm: form, step: 1 });
+      setSignatureFlow({ workOrder: selected, adminForm: form, step: 1, warrantyMonths: "" });
       return;
     }
     setSaving(true);
@@ -175,7 +181,22 @@ export default function WorkOrdersAdmin({ isAdmin }: { isAdmin: boolean }) {
       return;
     }
 
+    setError("");
+    setSignatureFlow({ ...signatureFlow, responsibleStrokes: strokes, warrantyMonths: "" });
+  }
+
+  async function completeWorkOrder() {
+    if (!signatureFlow) return;
     const flow = signatureFlow;
+    if (!flow.clientStrokes || !flow.responsibleStrokes) {
+      setError("Volvé a registrar ambas firmas antes de continuar.");
+      return;
+    }
+    if (!isWarrantyMonths(flow.warrantyMonths)) {
+      setError("Seleccioná un plazo de garantía de 3, 6 o 12 meses.");
+      return;
+    }
+
     setSaving(Boolean(flow.adminForm));
     setUpdatingId(flow.adminForm ? null : flow.workOrder.id);
     setError("");
@@ -189,8 +210,9 @@ export default function WorkOrdersAdmin({ isAdmin }: { isAdmin: boolean }) {
           estado: "completada",
           signatures: {
             client: { strokes: flow.clientStrokes },
-            responsible: { strokes },
+            responsible: { strokes: flow.responsibleStrokes },
           },
+          meses_garantia: flow.warrantyMonths,
         }),
       });
       const result = await response.json();
@@ -248,7 +270,7 @@ export default function WorkOrdersAdmin({ isAdmin }: { isAdmin: boolean }) {
         <div><span className="eyebrow">GESTIÓN DE SERVICIOS</span><h1>Órdenes de trabajo</h1><p>Coordiná tareas, materiales, fechas y técnicos asignados.</p></div>
       </header>
       {notice && <p className="users-message users-message-success" role="status">{notice}</p>}
-      {error && !selected && <p className="users-message users-message-error" role="alert">{error}</p>}
+      {error && !selected && !signatureFlow && <p className="users-message users-message-error" role="alert">{error}</p>}
       <div className="users-table-toolbar">
         <label className="users-search"><Search size={16} /><input onChange={(event) => setQuery(event.target.value)} placeholder="Buscar orden, cliente o dirección" value={query} /></label>
         <span>{workOrders.length} {workOrders.length === 1 ? "orden" : "órdenes"}</span>
@@ -315,7 +337,20 @@ export default function WorkOrdersAdmin({ isAdmin }: { isAdmin: boolean }) {
           <header className={`users-modal-heading modal-heading-${error ? "error" : "info"}`}><div><span className="eyebrow">ORDEN DE TRABAJO</span><h2 id="work-order-title">{selected.descripcion}</h2><p>{selected.cliente ? `${selected.cliente.nombre} ${selected.cliente.apellido} · ${selected.cliente.telefono}` : "Cliente no disponible"}</p></div><button aria-label="Cerrar" className="users-icon-button" disabled={saving} onClick={() => { setSelected(null); setForm(null); }} type="button"><X size={18} /></button></header>
           <form className="work-order-editor" onSubmit={saveWorkOrder}>
             <div className="work-order-editor-fields">
-              <label className="budget-field">Fecha programada<input onChange={(event) => setForm({ ...form, fecha_programada: event.target.value })} type="date" value={form.fecha_programada} /></label>
+              <label className="budget-field">Fecha programada<input
+                onChange={(event) => {
+                  const fechaProgramada = event.target.value;
+                  setForm({ ...form, fecha_programada: fechaProgramada, hora_programada: fechaProgramada ? form.hora_programada : "" });
+                }}
+                type="date"
+                value={form.fecha_programada}
+              /></label>
+              <label className="budget-field">Hora programada ({WORK_ORDER_CALENDAR_DURATION_MINUTES} minutos)<input
+                onChange={(event) => setForm({ ...form, hora_programada: event.target.value })}
+                required={Boolean(form.fecha_programada)}
+                type="time"
+                value={form.hora_programada}
+              /></label>
               <label className="budget-field">Estado<select onChange={(event) => setForm({ ...form, estado: event.target.value as WorkOrderStatus })} value={form.estado}>{Object.entries(statusLabels).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></label>
               <label className="budget-field work-order-field-wide">Dirección del trabajo<input maxLength={240} onChange={(event) => setForm({ ...form, direccion: event.target.value })} value={form.direccion} /></label>
               <label className="budget-field work-order-field-wide">Tareas<input maxLength={2000} onChange={(event) => setForm({ ...form, tareas: event.target.value })} required value={form.tareas} /></label>
@@ -328,7 +363,7 @@ export default function WorkOrdersAdmin({ isAdmin }: { isAdmin: boolean }) {
           </form>
         </section>
       </div>}
-      {signatureFlow && <SignaturePad
+      {signatureFlow && !signatureFlow.responsibleStrokes && <SignaturePad
         key={`${signatureFlow.workOrder.id}-${signatureFlow.step}`}
         description={error || (signatureFlow.step === 1
           ? "Para completar la orden, primero registrá la firma de conformidad del cliente."
@@ -346,6 +381,37 @@ export default function WorkOrdersAdmin({ isAdmin }: { isAdmin: boolean }) {
         step={signatureFlow.step}
         title={signatureFlow.step === 1 ? "Firma del cliente" : "Firma del responsable"}
       />}
+      {signatureFlow?.responsibleStrokes && <div className="users-modal-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget && !saving && !updatingId) { setSignatureFlow(null); setError(""); } }}>
+        <section aria-labelledby="work-order-warranty-title" aria-modal="true" className="users-modal work-order-modal" role="dialog">
+          <header className={`users-modal-heading modal-heading-${error ? "error" : "info"}`}>
+            <div><span className="eyebrow">ORDEN DE TRABAJO</span><h2 id="work-order-warranty-title">Seleccionar garantía</h2><p>{signatureFlow.workOrder.descripcion}</p></div>
+            <button aria-label="Cerrar" className="users-icon-button" disabled={saving || Boolean(updatingId)} onClick={() => { setSignatureFlow(null); setError(""); }} type="button"><X size={18} /></button>
+          </header>
+          <form className="work-order-editor" onSubmit={(event) => { event.preventDefault(); void completeWorkOrder(); }}>
+            <label className="budget-field">Duración de la garantía
+              <select
+                onChange={(event) => {
+                  const months = Number(event.target.value);
+                  setSignatureFlow({ ...signatureFlow, warrantyMonths: isWarrantyMonths(months) ? months : "" });
+                }}
+                required
+                value={signatureFlow.warrantyMonths ?? ""}
+              >
+                <option value="">Seleccioná la cantidad de meses</option>
+                {WARRANTY_MONTH_OPTIONS.map((months) => <option key={months} value={months}>{months} meses</option>)}
+              </select>
+            </label>
+            {error && <p className="users-message users-message-error" role="alert">{error}</p>}
+            <div className="user-editor-actions">
+              <button className="users-cancel-button" disabled={saving || Boolean(updatingId)} onClick={() => { setError(""); setSignatureFlow({ ...signatureFlow, responsibleStrokes: undefined, warrantyMonths: "" }); }} type="button">Volver a la firma</button>
+              <button className="users-save-button" disabled={saving || Boolean(updatingId) || !isWarrantyMonths(signatureFlow.warrantyMonths)} type="submit">
+                {(saving || Boolean(updatingId)) && <LoaderCircle className="loading-spinner" size={14} />}
+                {saving || updatingId ? "Guardando..." : "Completar orden"}
+              </button>
+            </div>
+          </form>
+        </section>
+      </div>}
     </section>
   );
 }

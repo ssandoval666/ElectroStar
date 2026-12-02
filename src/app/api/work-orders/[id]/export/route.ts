@@ -2,7 +2,8 @@ import PDFDocument from "pdfkit";
 import { getCurrentSessionUser } from "@/lib/session";
 import { readJsonEntity } from "@/lib/drive-json-store";
 import { formatCuitCuil, type ClientRecord } from "@/lib/budgets";
-import type { SignaturePoint, WorkOrder } from "@/lib/work-orders";
+import { migrateLegacyWarrantyMonths, type SignaturePoint, type WorkOrder } from "@/lib/work-orders";
+import { isWarrantyMonths } from "@/lib/work-order-warranty";
 
 type RouteContext = { params: Promise<{ id: string }> };
 
@@ -19,28 +20,17 @@ const colors = {
 const currencyFormatter = new Intl.NumberFormat("es-AR", { style: "currency", currency: "ARS" });
 const quantityFormatter = new Intl.NumberFormat("es-AR", { maximumFractionDigits: 3 });
 
-function getWarrantyMonths() {
-  const rawValue = process.env.SERVICE_WARRANTY_MONTHS;
-  if (!rawValue || !/^[1-9]\d*$/.test(rawValue)) {
-    throw new Error("SERVICE_WARRANTY_MONTHS debe configurarse como un número entero positivo.");
-  }
-  const months = Number(rawValue);
-  if (!Number.isSafeInteger(months)) {
-    throw new Error("SERVICE_WARRANTY_MONTHS excede el valor permitido.");
-  }
-  return months;
-}
-
 export async function GET(_request: Request, { params }: RouteContext) {
   const user = await getCurrentSessionUser();
   if (!user) return Response.json({ message: "Sesión no válida." }, { status: 401 });
 
   try {
     const { id } = await params;
-    const [orders, clients] = await Promise.all([
+    const [storedOrders, clients] = await Promise.all([
       readJsonEntity<WorkOrder[]>("ordenes-trabajo.json", async () => []),
       readJsonEntity<ClientRecord[]>("clientes.json", async () => []),
     ]);
+    const orders = await migrateLegacyWarrantyMonths(storedOrders);
     const workOrder = orders.find((item) => item.id === id);
     if (!workOrder) return Response.json({ message: "La orden de trabajo no existe." }, { status: 404 });
     if (workOrder.estado !== "completada") {
@@ -52,7 +42,10 @@ export async function GET(_request: Request, { params }: RouteContext) {
 
     const client = clients.find((item) => item.idclientes === workOrder.idclientes);
     if (!client) return Response.json({ message: "No se encontró el cliente de la orden." }, { status: 404 });
-    const warrantyMonths = getWarrantyMonths();
+    if (!isWarrantyMonths(workOrder.meses_garantia)) {
+      return Response.json({ message: "La orden no tiene un plazo de garantía válido guardado." }, { status: 409 });
+    }
+    const warrantyMonths = workOrder.meses_garantia;
 
     const lines = [
       ...workOrder.materiales.map((item) => ({
@@ -202,7 +195,7 @@ export async function GET(_request: Request, { params }: RouteContext) {
       .text(currencyFormatter.format(total), margin + contentWidth - 211, y + 30, { width: 197 });
     y += 78;
 
-    const warrantyText = `A través de este formulario se deja constancia del trabajo realizado con consentimiento y satisfacción del cliente.\nAplicándose una garantía de ${warrantyMonths} ${warrantyMonths === 1 ? "mes" : "meses"}.`;
+    const warrantyText = `A través de este formulario se deja constancia del trabajo realizado con consentimiento y satisfacción del cliente.\nAplicándose una garantía de ${warrantyMonths} meses.`;
     const warrantyHeight = pdf.heightOfString(warrantyText, { width: contentWidth - 28, lineGap: 4 });
     pdf.roundedRect(margin, y, contentWidth, warrantyHeight + 28, 4).fill(colors.light).stroke(colors.line);
     pdf.font("Helvetica").fontSize(9).fillColor(colors.ink)
@@ -244,7 +237,7 @@ export async function GET(_request: Request, { params }: RouteContext) {
     });
   } catch (error) {
     console.error("Work order invoice export error:", error);
-    return Response.json({ message: "No se pudo generar la factura. Verificá la configuración SERVICE_WARRANTY_MONTHS." }, { status: 503 });
+    return Response.json({ message: "No se pudo generar la factura." }, { status: 503 });
   }
 
   function drawSignature(

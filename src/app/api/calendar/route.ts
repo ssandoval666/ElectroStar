@@ -1,7 +1,8 @@
 import { randomUUID } from "node:crypto";
 import { getCurrentSessionUser } from "@/lib/session";
 import { readJsonEntity, writeJsonEntity } from "@/lib/drive-json-store";
-import type { CalendarEntry, CalendarEntryInput } from "@/lib/calendar";
+import { WORK_ORDER_CALENDAR_DURATION_MINUTES, type CalendarEntry, type CalendarEntryInput } from "@/lib/calendar";
+import type { WorkOrder } from "@/lib/work-orders";
 
 function parseEntry(payload: unknown): CalendarEntryInput | null {
   if (!payload || typeof payload !== "object") return null;
@@ -27,8 +28,28 @@ export async function GET() {
   if (!user) return Response.json({ message: "Sesión no válida." }, { status: 401 });
 
   try {
-    const items = await readJsonEntity<CalendarEntry[]>("calendario.json", async () => []);
-    return Response.json({ items });
+    const [items, workOrders] = await Promise.all([
+      readJsonEntity<CalendarEntry[]>("calendario.json", async () => []),
+      readJsonEntity<WorkOrder[]>("ordenes-trabajo.json", async () => []),
+    ]);
+    const scheduledWorkOrders: CalendarEntry[] = workOrders
+      .filter((workOrder) =>
+        workOrder.fecha_programada &&
+        workOrder.estado !== "completada" &&
+        workOrder.estado !== "cancelada" &&
+        (user.perfil === "Admin" || workOrder.usuario_asignado === user.idusuario),
+      )
+      .map((workOrder) => ({
+        id: `work-order:${workOrder.id}`,
+        fecha: workOrder.fecha_programada,
+        hora: workOrder.hora_programada ?? "",
+        descripcion: workOrder.descripcion,
+        duracion: WORK_ORDER_CALENDAR_DURATION_MINUTES,
+        usuario_creacion: workOrder.usuario_modificacion,
+        origen: "orden_trabajo",
+        todo_el_dia: !workOrder.hora_programada,
+      }));
+    return Response.json({ items: [...items, ...scheduledWorkOrders] });
   } catch (error) {
     console.error("Calendar read error:", error);
     return Response.json({ message: "No se pudo leer calendario.json." }, { status: 503 });

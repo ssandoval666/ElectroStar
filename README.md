@@ -28,15 +28,14 @@ NEXT_PUBLIC_IDLE_TIMEOUT_MINUTES=3
 GOOGLE_DRIVE_FILE_ID=id-de-la-carpeta-de-drive
 GOOGLE_CLIENT_EMAIL=cuenta-de-servicio@proyecto.iam.gserviceaccount.com
 GOOGLE_PRIVATE_KEY="-----BEGIN PRIVATE KEY-----\n...\n-----END PRIVATE KEY-----\n"
-# Reemplazá el marcador por el plazo de garantía acordado, en meses
-SERVICE_WARRANTY_MONTHS=<plazo_en_meses>
 ```
 
 - `SESSION_SECRET`: secreto utilizado para firmar los JWT de sesión con HS256. Debe tener al menos 32 bytes. Usá un valor seguro y distinto en producción.
 - `NEXT_PUBLIC_IDLE_TIMEOUT_MINUTES`: minutos de inactividad antes del cierre automático. El valor predeterminado es `3`; valores no numéricos o menores que 1 también utilizan ese valor.
 - `GOOGLE_DRIVE_FILE_ID`: ID de la carpeta de Drive, no el ID de un archivo.
 - `GOOGLE_CLIENT_EMAIL` y `GOOGLE_PRIVATE_KEY`: credenciales de la cuenta de servicio. Configurá las tres variables de Drive en conjunto. Los saltos de línea de la clave privada pueden representarse como `\n`.
-- `SERVICE_WARRANTY_MONTHS`: cantidad de meses de garantía indicada en las facturas PDF de órdenes completadas. Debe configurarse como un entero positivo; reemplazá `<plazo_en_meses>` por el plazo definido por la empresa.
+
+Al completar una orden se selecciona una garantía de 3, 6 o 12 meses, que queda guardada y se usa en la factura. Las órdenes completadas existentes sin un plazo guardado se migran a 3 meses al cargarse.
 
 En desarrollo, si no se configura Google Drive, la aplicación lee y escribe en `.local-data/`. En otros entornos Drive es obligatorio: la aplicación informa el error y no recurre a almacenamiento efímero.
 

@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useState, type FormEvent } from "react";
 import { ChevronLeft, ChevronRight, Clock3, LoaderCircle, Plus, Trash2, X } from "lucide-react";
-import type { CalendarEntry } from "@/lib/calendar";
+import { WORK_ORDER_CALENDAR_DURATION_MINUTES, type CalendarEntry } from "@/lib/calendar";
 
 const monthFormatter = new Intl.DateTimeFormat("es-AR", { month: "long", year: "numeric" });
 const weekdayFormatter = new Intl.DateTimeFormat("es-AR", { weekday: "short" });
@@ -100,7 +100,10 @@ export default function Calendar() {
   const entriesByDate = useMemo(() => {
     const grouped = new Map<string, CalendarEntry[]>();
     entries.forEach((entry) => grouped.set(entry.fecha, [...(grouped.get(entry.fecha) ?? []), entry]));
-    grouped.forEach((dayEntries) => dayEntries.sort((left, right) => left.hora.localeCompare(right.hora)));
+    grouped.forEach((dayEntries) => dayEntries.sort((left, right) => {
+      if (left.todo_el_dia !== right.todo_el_dia) return left.todo_el_dia ? -1 : 1;
+      return left.hora.localeCompare(right.hora);
+    }));
     return grouped;
   }, [entries]);
 
@@ -207,7 +210,7 @@ export default function Calendar() {
             >
               <span className="calendar-day-number">{date.getDate()}</span>
               <span className="calendar-day-entries">
-                {dayEntries.slice(0, 3).map((entry) => <span className="calendar-day-entry" key={entry.id}><time>{entry.hora}</time> {entry.descripcion}</span>)}
+                {dayEntries.slice(0, 3).map((entry) => <span className="calendar-day-entry" key={entry.id}><time>{entry.todo_el_dia ? "Todo el día" : entry.hora}</time> {entry.descripcion}</span>)}
                 {dayEntries.length > 3 && <span className="calendar-more">+{dayEntries.length - 3} más</span>}
               </span>
               {dayEntries.length > 0 && <span className="calendar-day-count">{dayEntries.length}</span>}
@@ -221,17 +224,22 @@ export default function Calendar() {
         <div className="users-modal-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) setSelectedDate(null); }}>
           <section aria-labelledby="calendar-day-title" aria-modal="true" className="users-modal calendar-day-modal" role="dialog">
             <div className="users-modal-heading modal-heading-warning">
-              <div><span className="eyebrow">AGENDA DEL DÍA</span><h2 id="calendar-day-title">{formatLongDate(selectedDate)}</h2><p>Elegí una actividad para editarla o una hora para crear una nueva.</p></div>
+              <div><span className="eyebrow">AGENDA DEL DÍA</span><h2 id="calendar-day-title">{formatLongDate(selectedDate)}</h2><p>Las órdenes de trabajo se administran desde su sección; las actividades de agenda se pueden editar aquí.</p></div>
               <button aria-label="Cerrar" className="users-icon-button" onClick={() => setSelectedDate(null)} type="button"><X size={18} /></button>
             </div>
             <div className="calendar-day-content">
               {(entriesByDate.get(selectedDate) ?? []).length > 0 && <div className="calendar-existing-list">
                 {(entriesByDate.get(selectedDate) ?? []).map((entry) => (
-                  <button className="calendar-existing-entry" key={entry.id} onClick={() => openExistingEntry(entry)} type="button">
-                    <span className="calendar-entry-time"><Clock3 size={14} />{entry.hora}</span>
-                    <span className="calendar-entry-copy"><strong>{entry.descripcion}</strong><small>{entry.duracion} minutos</small></span>
-                    <ChevronRight size={17} />
-                  </button>
+                  entry.origen === "orden_trabajo"
+                    ? <div className="calendar-existing-entry calendar-work-order-entry" key={entry.id}>
+                      <span className="calendar-entry-time">{entry.todo_el_dia ? "Todo el día" : <><Clock3 size={14} />{entry.hora}</>}</span>
+                      <span className="calendar-entry-copy"><strong>{entry.descripcion}</strong><small>Orden de trabajo{entry.todo_el_dia ? "" : ` · ${WORK_ORDER_CALENDAR_DURATION_MINUTES} minutos`}</small></span>
+                    </div>
+                    : <button className="calendar-existing-entry" key={entry.id} onClick={() => openExistingEntry(entry)} type="button">
+                      <span className="calendar-entry-time"><Clock3 size={14} />{entry.hora}</span>
+                      <span className="calendar-entry-copy"><strong>{entry.descripcion}</strong><small>{entry.duracion} minutos</small></span>
+                      <ChevronRight size={17} />
+                    </button>
                 ))}
               </div>}
               <h3>Seleccionar una hora</h3>

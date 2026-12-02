@@ -146,15 +146,20 @@ export async function GET(_request: Request, { params }: RouteContext) {
       y += rowHeight;
     }
 
+    const disclaimer = "No incluye cables pegados a la cañería o cualquier otro vicio oculto en la instalación, lo cual se cotizará en el momento.";
+    pdf.font("Helvetica").fontSize(8);
+    const disclaimerHeight = pdf.heightOfString(disclaimer, { width: contentWidth, lineGap: 2 });
     y += 15;
-    if (y + 60 > pageHeight - 70) {
+    if (y + 58 + 14 + disclaimerHeight > pageHeight - 65) {
       pdf.addPage();
       y = 60;
     }
     pdf.roundedRect(margin + contentWidth - 225, y, 225, 58, 4).fill(colors.light).stroke(colors.line);
     pdf.font("Helvetica-Bold").fontSize(9).fillColor(colors.muted).text("TOTAL DEL PRESUPUESTO", margin + contentWidth - 211, y + 13, { width: 197 });
     pdf.font("Helvetica-Bold").fontSize(17).fillColor(colors.deepGreen).text(currencyFormatter.format(budget.total), margin + contentWidth - 211, y + 30, { width: 197 });
-    pdf.font("Helvetica").fontSize(8).fillColor(colors.muted).text("Gracias por confiar en Con100ciaElectrica.", margin, pageHeight - 47, { width: contentWidth, align: "center" });
+    y += 72;
+    pdf.font("Helvetica").fontSize(8).fillColor(colors.muted).text(disclaimer, margin, y, { width: contentWidth, lineGap: 2 });
+    pdf.font("Helvetica").fontSize(8).fillColor(colors.muted).text("Gracias por confiar en Con100ciaElectrica.", margin, pageHeight - 65, { width: contentWidth, align: "center" });
 
     pdf.end();
     const buffer = await pdfBuffer;

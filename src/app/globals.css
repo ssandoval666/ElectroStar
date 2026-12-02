@@ -498,7 +498,8 @@ button:focus-visible, a:focus-visible, input:focus-visible { outline: 2px solid 
 .calendar-day-content h3 { margin: 17px 0 10px; color: #59695e; font-size: 10px; font-weight: 700; }
 .calendar-existing-list { border-top: 1px solid #edf0ec; }
 .calendar-existing-entry { width: 100%; min-height: 53px; display: flex; align-items: center; gap: 12px; padding: 7px 0; border: 0; border-bottom: 1px solid #edf0ec; background: transparent; cursor: pointer; text-align: left; }
-.calendar-existing-entry:hover .calendar-entry-copy strong { color: var(--green); }
+.calendar-work-order-entry { cursor: default; }
+button.calendar-existing-entry:hover .calendar-entry-copy strong { color: var(--green); }
 .calendar-existing-entry > svg:last-child { margin-left: auto; color: #9aa59c; }
 .calendar-entry-time { min-width: 55px; display: flex; align-items: center; gap: 5px; color: #54745b; font-size: 10px; font-weight: 700; }
 .calendar-entry-copy { min-width: 0; display: flex; flex-direction: column; gap: 4px; }

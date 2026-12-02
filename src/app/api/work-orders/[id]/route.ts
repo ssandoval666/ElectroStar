@@ -2,6 +2,7 @@ import { getCurrentSessionUser } from "@/lib/session";
 import { readJsonEntity, writeJsonEntity } from "@/lib/drive-json-store";
 import type { ClientRecord } from "@/lib/budgets";
 import { getUsers } from "@/lib/users";
+import { isWarrantyMonths, type WarrantyMonths } from "@/lib/work-order-warranty";
 import type { SignaturePoint, WorkOrder, WorkOrderSignature, WorkOrderSignatures, WorkOrderStatus } from "@/lib/work-orders";
 
 type RouteContext = { params: Promise<{ id: string }> };
@@ -20,6 +21,10 @@ function isValidDate(value: string) {
   if (!match) return false;
   const date = new Date(`${value}T00:00:00.000Z`);
   return !Number.isNaN(date.getTime()) && date.toISOString().slice(0, 10) === value;
+}
+
+function isValidTime(value: string) {
+  return /^([01]\d|2[0-3]):[0-5]\d$/.test(value);
 }
 
 function parseSignature(value: unknown): SignaturePoint[][] | null {
@@ -94,12 +99,19 @@ export async function PATCH(request: Request, { params }: RouteContext) {
     if (!statuses.includes(estado as WorkOrderStatus)) {
       return Response.json({ message: "Seleccioná un estado válido para la orden." }, { status: 400 });
     }
+    const nextStatus = estado as WorkOrderStatus;
+    const completingNow = nextStatus === "completada" && current.estado !== "completada";
+    if (completingNow && !isWarrantyMonths(body.meses_garantia)) {
+      return Response.json({ message: "Seleccioná un plazo de garantía de 3, 6 o 12 meses para completar la orden." }, { status: 400 });
+    }
+    const warrantyMonths: WarrantyMonths | undefined = isWarrantyMonths(body.meses_garantia)
+      ? body.meses_garantia
+      : current.meses_garantia;
 
     let updated: WorkOrder;
     if (user.perfil === "Admin") {
-      const hasAdminEditFields = ["tareas", "direccion", "fecha_programada", "usuario_asignado"]
+      const hasAdminEditFields = ["tareas", "direccion", "fecha_programada", "hora_programada", "usuario_asignado"]
         .some((field) => Object.hasOwn(body, field));
-      const nextStatus = estado as WorkOrderStatus;
       if (!hasAdminEditFields) {
         if (!operatorTransitions[current.estado]?.includes(nextStatus)) {
           return Response.json({ message: "Ese cambio de estado no está permitido." }, { status: 400 });
@@ -124,15 +136,22 @@ export async function PATCH(request: Request, { params }: RouteContext) {
         updated = {
           ...current,
           estado: nextStatus,
+          meses_garantia: nextStatus === "completada" ? warrantyMonths : undefined,
           ...(signatures ? { signatures } : { signatures: undefined }),
         };
       } else {
       const tareas = typeof body.tareas === "string" ? body.tareas.trim() : "";
       const direccion = typeof body.direccion === "string" ? body.direccion.trim() : "";
       const fechaProgramada = typeof body.fecha_programada === "string" ? body.fecha_programada : "";
+      const horaProgramada = typeof body.hora_programada === "string" ? body.hora_programada : "";
       const usuarioAsignado = typeof body.usuario_asignado === "string" ? body.usuario_asignado : "";
-      if (!tareas || tareas.length > 2000 || direccion.length > 240 || !isValidDate(fechaProgramada)) {
-        return Response.json({ message: "Revisá las tareas, la dirección y la fecha programada." }, { status: 400 });
+      if (
+        !tareas || tareas.length > 2000 || direccion.length > 240 ||
+        !isValidDate(fechaProgramada) ||
+        (horaProgramada && (!fechaProgramada || !isValidTime(horaProgramada))) ||
+        (fechaProgramada && fechaProgramada !== current.fecha_programada && !horaProgramada)
+      ) {
+        return Response.json({ message: "Revisá las tareas, la dirección y la fecha y hora programadas." }, { status: 400 });
       }
       if (usuarioAsignado) {
         const users = await getUsers();
@@ -162,13 +181,14 @@ export async function PATCH(request: Request, { params }: RouteContext) {
         tareas,
         direccion,
         fecha_programada: fechaProgramada,
+        hora_programada: horaProgramada || undefined,
         usuario_asignado: usuarioAsignado,
         estado: nextStatus,
+        meses_garantia: nextStatus === "completada" ? warrantyMonths : undefined,
         ...(signatures ? { signatures } : { signatures: undefined }),
       };
       }
     } else {
-      const nextStatus = estado as WorkOrderStatus;
       if (current.usuario_asignado !== user.idusuario) {
         return Response.json({ message: "Solo podés actualizar órdenes asignadas a tu usuario." }, { status: 403 });
       }
@@ -195,6 +215,7 @@ export async function PATCH(request: Request, { params }: RouteContext) {
       updated = {
         ...current,
         estado: nextStatus,
+        meses_garantia: nextStatus === "completada" ? warrantyMonths : undefined,
         ...(signatures ? { signatures } : { signatures: undefined }),
       };
     }

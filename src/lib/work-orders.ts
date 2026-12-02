@@ -1,8 +1,10 @@
 import { randomUUID } from "node:crypto";
 import { readJsonEntity, writeJsonEntity } from "@/lib/drive-json-store";
 import type { BudgetRecord, ClientRecord } from "@/lib/budgets";
+import type { WarrantyMonths } from "@/lib/work-order-warranty";
 
 export type WorkOrderStatus = "pendiente" | "programada" | "en_curso" | "completada" | "cancelada";
+export type { WarrantyMonths } from "@/lib/work-order-warranty";
 
 export type SignaturePoint = { x: number; y: number };
 export type WorkOrderSignature = {
@@ -23,8 +25,10 @@ export type WorkOrder = {
   tareas: string;
   direccion: string;
   fecha_programada: string;
+  hora_programada?: string;
   usuario_asignado: string;
   estado: WorkOrderStatus;
+  meses_garantia?: WarrantyMonths;
   materiales: BudgetRecord["productos"];
   servicios?: NonNullable<BudgetRecord["servicios"]>;
   signatures?: WorkOrderSignatures;
@@ -36,6 +40,18 @@ export type WorkOrder = {
 export type WorkOrderView = WorkOrder & {
   cliente: { nombre: string; apellido: string; telefono: string } | null;
 };
+
+export async function migrateLegacyWarrantyMonths(workOrders: WorkOrder[]) {
+  let migrated = false;
+  const updatedWorkOrders = workOrders.map((workOrder) => {
+    if (workOrder.estado !== "completada" || workOrder.meses_garantia !== undefined) return workOrder;
+    migrated = true;
+    return { ...workOrder, meses_garantia: 3 as const };
+  });
+
+  if (migrated) await writeJsonEntity("ordenes-trabajo.json", updatedWorkOrders);
+  return updatedWorkOrders;
+}
 
 let pendingWorkOrderBatch: Promise<WorkOrder[]> | null = null;
 

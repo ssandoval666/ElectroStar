@@ -1,7 +1,7 @@
 import { getCurrentSessionUser } from "@/lib/session";
 import { readJsonEntity } from "@/lib/drive-json-store";
 import type { ClientRecord } from "@/lib/budgets";
-import { ensureWorkOrdersForBudgets, type WorkOrder, type WorkOrderView } from "@/lib/work-orders";
+import { ensureWorkOrdersForBudgets, migrateLegacyWarrantyMonths, type WorkOrder, type WorkOrderView } from "@/lib/work-orders";
 import type { BudgetRecord } from "@/lib/budgets";
 
 export async function GET() {
@@ -14,7 +14,8 @@ export async function GET() {
       readJsonEntity<ClientRecord[]>("clientes.json", async () => []),
       readJsonEntity<WorkOrder[]>("ordenes-trabajo.json", async () => []),
     ]);
-    const workOrders = await ensureWorkOrdersForBudgets(budgets, storedWorkOrders, clients);
+    const ensuredWorkOrders = await ensureWorkOrdersForBudgets(budgets, storedWorkOrders, clients);
+    const workOrders = await migrateLegacyWarrantyMonths(ensuredWorkOrders);
     const visibleOrders = user.perfil === "Admin"
       ? workOrders
       : workOrders.filter((workOrder) => workOrder.usuario_asignado === user.idusuario);
