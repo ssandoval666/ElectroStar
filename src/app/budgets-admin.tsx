@@ -15,6 +15,14 @@ type Product = {
 
 type BudgetLineInput = { idproducto: string; cantidad: number };
 type BudgetServiceInput = { idservicio: string; cantidad: number };
+type StockApprovalLine = {
+  idproducto: string;
+  descripcion: string;
+  cantidad: number;
+  disponible: number;
+  cantidadADescontar: number;
+};
+type StockShortageNotice = { descripcion: string; descontada: number; faltante: number };
 type ContactMode = "existing" | "new";
 type BudgetForm = {
   idclientes: string;
@@ -52,6 +60,7 @@ const emptyForm = (): BudgetForm => ({
 
 const currencyFormatter = new Intl.NumberFormat("es-AR", { style: "currency", currency: "ARS" });
 const dateFormatter = new Intl.DateTimeFormat("es-AR", { day: "2-digit", month: "short", year: "numeric", timeZone: "UTC" });
+const quantityFormatter = new Intl.NumberFormat("es-AR", { maximumFractionDigits: 4 });
 
 export default function BudgetsAdmin() {
   const [budgets, setBudgets] = useState<BudgetRecord[]>([]);
@@ -65,6 +74,7 @@ export default function BudgetsAdmin() {
   const [editingBudget, setEditingBudget] = useState<BudgetRecord | null>(null);
   const [viewingBudget, setViewingBudget] = useState<BudgetRecord | null>(null);
   const [pendingDelete, setPendingDelete] = useState<BudgetRecord | null>(null);
+  const [stockApproval, setStockApproval] = useState<StockApprovalLine[] | null>(null);
   const [formOpen, setFormOpen] = useState(false);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -191,15 +201,11 @@ export default function BudgetsAdmin() {
     }));
   }
 
-  async function submitForm(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    if (!form.productos.length && !form.servicios.length) {
-      setError("Agregá al menos un producto o un servicio al presupuesto.");
-      return;
-    }
+  async function saveBudget(useStock: boolean) {
     setSaving(true);
     setError("");
     setNotice("");
+    setStockApproval(null);
 
     try {
       let idclientes = form.idclientes;
@@ -225,23 +231,95 @@ export default function BudgetsAdmin() {
           vigente_hasta: form.vigente_hasta,
           productos: form.productos,
           servicios: form.servicios,
+          ...(form.estado === "aceptado" && editingBudget?.estado !== "aceptado" ? { usar_stock: useStock } : {}),
         }),
       });
       const result = await response.json();
       if (!response.ok) throw new Error(result.message ?? "No se pudo guardar el presupuesto.");
 
+      const approvalWarnings = Array.isArray(result.stockWarnings)
+        ? result.stockWarnings as StockShortageNotice[]
+        : [];
+      const approvalMessage = editingBudget
+        ? "Presupuesto aceptado y orden de trabajo creada."
+        : "Presupuesto creado y orden de trabajo creada.";
+      const stockMessage = result.stockDeducted ? " Se descontó el stock disponible." : "";
+      const shortageMessage = approvalWarnings.length
+        ? ` Stock insuficiente: ${approvalWarnings.map((item) => `${item.descripcion}: faltan ${quantityFormatter.format(item.faltante)} unidades; se descontaron ${quantityFormatter.format(item.descontada)}.`).join(" ")}`
+        : "";
       await loadData();
       setFormOpen(false);
       setEditingBudget(null);
-      setNotice(editingBudget
-        ? form.estado === "aceptado" && editingBudget.estado !== "aceptado"
-          ? "Presupuesto aceptado y orden de trabajo creada."
-          : "Presupuesto actualizado."
-        : form.estado === "aceptado"
-          ? "Presupuesto creado y orden de trabajo creada."
-          : "Presupuesto creado.");
+      setNotice(form.estado === "aceptado"
+        ? `${approvalMessage}${stockMessage}${shortageMessage}`
+        : editingBudget ? "Presupuesto actualizado." : "Presupuesto creado.");
     } catch (saveError) {
       setError(saveError instanceof Error ? saveError.message : "No se pudo guardar el presupuesto.");
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function submitForm(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!form.productos.length && !form.servicios.length) {
+      setError("Agregá al menos un producto o un servicio al presupuesto.");
+      return;
+    }
+
+    const acceptingBudget = form.estado === "aceptado" && editingBudget?.estado !== "aceptado";
+    if (!acceptingBudget || !form.productos.length) {
+      await saveBudget(false);
+      return;
+    }
+
+    setSaving(true);
+    setError("");
+    setNotice("");
+    try {
+      const response = await fetch("/api/stock");
+      const result = await response.json();
+      if (!response.ok) throw new Error(result.message ?? "No se pudo consultar el stock para aprobar el presupuesto.");
+      if (!Array.isArray(result.items)) throw new Error("La respuesta del inventario no tiene un formato válido.");
+
+      const availableByProduct = new Map<string, number>();
+      for (const rawItem of result.items as unknown[]) {
+        if (!rawItem || typeof rawItem !== "object" || Array.isArray(rawItem)) {
+          throw new Error("El inventario contiene un registro de stock inválido.");
+        }
+        const item = rawItem as { idproducto?: unknown; cantidad?: unknown };
+        if (
+          typeof item.idproducto !== "string" ||
+          typeof item.cantidad !== "number" ||
+          !Number.isFinite(item.cantidad) ||
+          item.cantidad < 0 ||
+          availableByProduct.has(item.idproducto)
+        ) {
+          throw new Error("El inventario contiene cantidades o productos duplicados inválidos.");
+        }
+        availableByProduct.set(item.idproducto, item.cantidad);
+      }
+      const requirements = new Map<string, { descripcion: string; cantidad: number }>();
+      for (const line of form.productos) {
+        const requirement = requirements.get(line.idproducto);
+        if (requirement) requirement.cantidad += line.cantidad;
+        else requirements.set(line.idproducto, {
+          descripcion: products.find((product) => product.idproducto === line.idproducto)?.descripcion ?? line.idproducto,
+          cantidad: line.cantidad,
+        });
+      }
+      setStockApproval([...requirements.entries()].map(([idproducto, requirement]) => {
+        const disponible = availableByProduct.get(idproducto) ?? 0;
+        return {
+          idproducto,
+          descripcion: requirement.descripcion,
+          cantidad: requirement.cantidad,
+          disponible,
+          cantidadADescontar: Math.min(disponible, requirement.cantidad),
+        };
+      }));
+    } catch (stockError) {
+      setError(stockError instanceof Error ? stockError.message : "No se pudo consultar el stock.");
     } finally {
       setSaving(false);
     }
@@ -469,6 +547,38 @@ export default function BudgetsAdmin() {
           </section>
         </div>
       )}
+
+      {stockApproval && <div className="users-modal-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) setStockApproval(null); }}>
+        <section aria-labelledby="budget-stock-title" aria-modal="true" className="users-modal" role="dialog">
+          <header className="users-modal-heading modal-heading-warning">
+            <div><span className="eyebrow">APROBACIÓN DEL PRESUPUESTO</span><h2 id="budget-stock-title">¿Usar productos del stock?</h2><p>El inventario se descontará solo si confirmás su uso.</p></div>
+            <button aria-label="Volver al presupuesto" className="users-icon-button" onClick={() => setStockApproval(null)} type="button"><X size={18} /></button>
+          </header>
+          <div className="delete-confirmation">
+            <div className="budget-stock-lines">
+              {stockApproval.map((item) => {
+                const faltante = Math.max(0, item.cantidad - item.cantidadADescontar);
+                return <div className="budget-stock-line" key={item.idproducto}>
+                  <strong>{item.descripcion}</strong>
+                  <span>Necesario: {quantityFormatter.format(item.cantidad)} · Disponible: {quantityFormatter.format(item.disponible)}</span>
+                  <small>{item.cantidadADescontar > 0
+                    ? faltante > 0
+                      ? `Se descontarán ${quantityFormatter.format(item.cantidadADescontar)}; faltan ${quantityFormatter.format(faltante)} unidades.`
+                      : `Se descontarán ${quantityFormatter.format(item.cantidadADescontar)} unidades.`
+                    : "Sin unidades disponibles en stock."}</small>
+                </div>;
+              })}
+            </div>
+            <div className="user-editor-actions">
+              <button className="users-cancel-button" onClick={() => setStockApproval(null)} type="button">Volver al presupuesto</button>
+              <button className="users-cancel-button" onClick={() => void saveBudget(false)} type="button">Aprobar sin usar stock</button>
+              {stockApproval.some((item) => item.cantidadADescontar > 0)
+                ? <button className="users-save-button" onClick={() => void saveBudget(true)} type="button">Usar stock disponible y aprobar</button>
+                : <button className="users-save-button" onClick={() => void saveBudget(false)} type="button">Aprobar presupuesto</button>}
+            </div>
+          </div>
+        </section>
+      </div>}
 
       {pendingDelete && <div className="users-modal-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget && !deleting) setPendingDelete(null); }}>
         <section aria-labelledby="budget-delete-title" aria-modal="true" className="users-modal" role="alertdialog">

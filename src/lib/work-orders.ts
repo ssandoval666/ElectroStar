@@ -17,6 +17,15 @@ export type WorkOrderSignatures = {
   responsible: WorkOrderSignature;
 };
 
+export type WorkOrderMaterial = BudgetRecord["productos"][number] & {
+  cantidad_desde_stock?: number;
+};
+
+export type WorkOrderStockUsage = {
+  usarStock: boolean;
+  cantidadesPorProducto: Record<string, number>;
+};
+
 export type WorkOrder = {
   id: string;
   idpresupuesto: string;
@@ -29,7 +38,8 @@ export type WorkOrder = {
   usuario_asignado: string;
   estado: WorkOrderStatus;
   meses_garantia?: WarrantyMonths;
-  materiales: BudgetRecord["productos"];
+  uso_stock_confirmado?: boolean;
+  materiales: WorkOrderMaterial[];
   servicios?: NonNullable<BudgetRecord["servicios"]>;
   signatures?: WorkOrderSignatures;
   fecha_creacion: string;
@@ -80,8 +90,14 @@ async function appendMissingWorkOrders(
   return workOrders;
 }
 
-function createWorkOrderForBudget(budget: BudgetRecord, userId: string, address: string): WorkOrder {
+export function createWorkOrderForBudget(
+  budget: BudgetRecord,
+  userId: string,
+  address: string,
+  stockUsage: WorkOrderStockUsage = { usarStock: false, cantidadesPorProducto: {} },
+): WorkOrder {
   const now = new Date().toISOString();
+  const remainingStockByProduct = new Map(Object.entries(stockUsage.cantidadesPorProducto));
   return {
     id: randomUUID(),
     idpresupuesto: budget.idpresupuesto,
@@ -92,7 +108,13 @@ function createWorkOrderForBudget(budget: BudgetRecord, userId: string, address:
     fecha_programada: "",
     usuario_asignado: "",
     estado: "pendiente",
-    materiales: budget.productos.map((item) => ({ ...item })),
+    uso_stock_confirmado: stockUsage.usarStock,
+    materiales: budget.productos.map((item) => {
+      const remainingStock = remainingStockByProduct.get(item.idproducto) ?? 0;
+      const cantidadDesdeStock = Math.min(item.cantidad, remainingStock);
+      remainingStockByProduct.set(item.idproducto, remainingStock - cantidadDesdeStock);
+      return { ...item, cantidad_desde_stock: cantidadDesdeStock };
+    }),
     servicios: (budget.servicios ?? []).map((item) => ({ ...item })),
     fecha_creacion: now,
     fecha_modificacion: now,

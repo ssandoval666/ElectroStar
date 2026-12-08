@@ -1,6 +1,6 @@
 import { getAdminSessionUser } from "@/lib/session";
 import { readJsonEntity, writeJsonEntity } from "@/lib/drive-json-store";
-import type { StockRecord } from "@/lib/stock";
+import { withStockMutationLock, type StockRecord } from "@/lib/stock";
 
 type RouteContext = { params: Promise<{ idproducto: string }> };
 
@@ -29,19 +29,21 @@ export async function PATCH(request: Request, { params }: RouteContext) {
 
   const { idproducto } = await params;
   try {
-    const items = await readJsonEntity<StockRecord[]>("stock.json", async () => []);
-    const index = items.findIndex((item) => item.idproducto === idproducto);
-    if (index === -1) return Response.json({ message: "El producto no está cargado en el inventario." }, { status: 404 });
+    return await withStockMutationLock(async () => {
+      const items = await readJsonEntity<StockRecord[]>("stock.json", async () => []);
+      const index = items.findIndex((item) => item.idproducto === idproducto);
+      if (index === -1) return Response.json({ message: "El producto no está cargado en el inventario." }, { status: 404 });
 
-    const item: StockRecord = {
-      ...items[index],
-      cantidad,
-      fecha_modificacion: new Date().toISOString(),
-      usuario_modificacion: admin.idusuario,
-    };
-    items[index] = item;
-    await writeJsonEntity("stock.json", items);
-    return Response.json({ item });
+      const item: StockRecord = {
+        ...items[index],
+        cantidad,
+        fecha_modificacion: new Date().toISOString(),
+        usuario_modificacion: admin.idusuario,
+      };
+      items[index] = item;
+      await writeJsonEntity("stock.json", items);
+      return Response.json({ item });
+    });
   } catch (error) {
     console.error("Stock update error:", error);
     return Response.json({ message: "No se pudo actualizar la cantidad disponible." }, { status: 503 });
@@ -54,12 +56,14 @@ export async function DELETE(_request: Request, { params }: RouteContext) {
 
   const { idproducto } = await params;
   try {
-    const items = await readJsonEntity<StockRecord[]>("stock.json", async () => []);
-    if (!items.some((item) => item.idproducto === idproducto)) {
-      return Response.json({ message: "El producto no está cargado en el inventario." }, { status: 404 });
-    }
-    await writeJsonEntity("stock.json", items.filter((item) => item.idproducto !== idproducto));
-    return Response.json({ ok: true });
+    return await withStockMutationLock(async () => {
+      const items = await readJsonEntity<StockRecord[]>("stock.json", async () => []);
+      if (!items.some((item) => item.idproducto === idproducto)) {
+        return Response.json({ message: "El producto no está cargado en el inventario." }, { status: 404 });
+      }
+      await writeJsonEntity("stock.json", items.filter((item) => item.idproducto !== idproducto));
+      return Response.json({ ok: true });
+    });
   } catch (error) {
     console.error("Stock delete error:", error);
     return Response.json({ message: "No se pudo quitar el producto del inventario." }, { status: 503 });

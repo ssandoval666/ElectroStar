@@ -1,7 +1,7 @@
 import { getAdminSessionUser } from "@/lib/session";
 import { readJsonEntity, writeJsonEntity } from "@/lib/drive-json-store";
 import type { ProductRecord } from "@/app/api/products/route";
-import type { StockRecord } from "@/lib/stock";
+import { withStockMutationLock, type StockRecord } from "@/lib/stock";
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -48,25 +48,27 @@ export async function POST(request: Request) {
   }
 
   try {
-    const [items, products] = await Promise.all([
-      readJsonEntity<StockRecord[]>("stock.json", async () => []),
-      readJsonEntity<ProductRecord[]>("productos.json", async () => []),
-    ]);
-    if (!products.some((product) => product.idproducto === idproducto)) {
-      return Response.json({ message: "El producto seleccionado no existe." }, { status: 404 });
-    }
-    if (items.some((item) => item.idproducto === idproducto)) {
-      return Response.json({ message: "El producto ya está cargado en el inventario." }, { status: 409 });
-    }
+    return await withStockMutationLock(async () => {
+      const [items, products] = await Promise.all([
+        readJsonEntity<StockRecord[]>("stock.json", async () => []),
+        readJsonEntity<ProductRecord[]>("productos.json", async () => []),
+      ]);
+      if (!products.some((product) => product.idproducto === idproducto)) {
+        return Response.json({ message: "El producto seleccionado no existe." }, { status: 404 });
+      }
+      if (items.some((item) => item.idproducto === idproducto)) {
+        return Response.json({ message: "El producto ya está cargado en el inventario." }, { status: 409 });
+      }
 
-    const item: StockRecord = {
-      idproducto,
-      cantidad,
-      fecha_modificacion: new Date().toISOString(),
-      usuario_modificacion: admin.idusuario,
-    };
-    await writeJsonEntity("stock.json", [...items, item]);
-    return Response.json({ item }, { status: 201 });
+      const item: StockRecord = {
+        idproducto,
+        cantidad,
+        fecha_modificacion: new Date().toISOString(),
+        usuario_modificacion: admin.idusuario,
+      };
+      await writeJsonEntity("stock.json", [...items, item]);
+      return Response.json({ item }, { status: 201 });
+    });
   } catch (error) {
     console.error("Stock create error:", error);
     return Response.json({ message: "No se pudo guardar el producto en el inventario." }, { status: 503 });

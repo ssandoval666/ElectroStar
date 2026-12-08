@@ -1,6 +1,4 @@
 import { google, type drive_v3 } from "googleapis";
-import { mkdir, readFile, writeFile } from "node:fs/promises";
-import path from "node:path";
 
 export type JsonEntityName = "usuarios.json" | "perfiles.json" | "menu.json" | "productos.json" | "servicios.json" | "calendario.json" | "clientes.json" | "presupuestos.json" | "ordenes-trabajo.json" | "stock.json";
 
@@ -17,19 +15,16 @@ function isDriveNotFoundError(error: unknown) {
   return Boolean(response && typeof response === "object" && "status" in response && response.status === 404);
 }
 
-function driveIsConfigured() {
-  const credentials = [
-    process.env.GOOGLE_DRIVE_FILE_ID,
-    process.env.GOOGLE_CLIENT_EMAIL,
-    process.env.GOOGLE_PRIVATE_KEY,
-  ];
-  const configuredCount = credentials.filter(Boolean).length;
+function assertDriveConfigured() {
+  const missing = [
+    ["GOOGLE_DRIVE_FILE_ID", process.env.GOOGLE_DRIVE_FILE_ID],
+    ["GOOGLE_CLIENT_EMAIL", process.env.GOOGLE_CLIENT_EMAIL],
+    ["GOOGLE_PRIVATE_KEY", process.env.GOOGLE_PRIVATE_KEY],
+  ].filter(([, value]) => !value).map(([name]) => name);
 
-  if (configuredCount > 0 && configuredCount < credentials.length) {
-    throw new Error("Configurá GOOGLE_DRIVE_FILE_ID, GOOGLE_CLIENT_EMAIL y GOOGLE_PRIVATE_KEY juntos.");
+  if (missing.length > 0) {
+    throw new Error(`Google Drive es obligatorio para la persistencia. Configurá: ${missing.join(", ")}.`);
   }
-
-  return configuredCount === credentials.length;
 }
 
 function getDriveClient(): drive_v3.Drive {
@@ -153,60 +148,28 @@ async function initializeDriveEntity<T>(
   }
 }
 
-function getLocalPath(name: JsonEntityName) {
-  return path.join(process.cwd(), ".local-data", name);
-}
-
 export async function readJsonEntity<T>(
   name: JsonEntityName,
   createInitialValue: () => Promise<T>,
 ): Promise<T> {
-  if (driveIsConfigured()) {
-    const drive = getDriveClient();
-    const fileId = await findDriveFile(drive, name);
+  assertDriveConfigured();
+  const drive = getDriveClient();
+  const fileId = await findDriveFile(drive, name);
 
-    if (fileId) {
-      try {
-        return await readDriveJson<T>(drive, fileId);
-      } catch (error) {
-        if (isDriveNotFoundError(error)) driveFileIds.delete(name);
-        throw error;
-      }
+  if (fileId) {
+    try {
+      return await readDriveJson<T>(drive, fileId);
+    } catch (error) {
+      if (isDriveNotFoundError(error)) driveFileIds.delete(name);
+      throw error;
     }
-    return initializeDriveEntity(drive, name, createInitialValue);
   }
-
-  if (process.env.NODE_ENV !== "development") {
-    throw new Error("Google Drive no está configurado para persistencia.");
-  }
-
-  const localPath = getLocalPath(name);
-  await mkdir(path.dirname(localPath), { recursive: true });
-
-  try {
-    return JSON.parse(await readFile(localPath, "utf8")) as T;
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
-
-    const initialValue = await createInitialValue();
-    await writeFile(localPath, JSON.stringify(initialValue, null, 2), "utf8");
-    return initialValue;
-  }
+  return initializeDriveEntity(drive, name, createInitialValue);
 }
 
 export async function writeJsonEntity<T>(name: JsonEntityName, value: T) {
-  if (driveIsConfigured()) {
-    const drive = getDriveClient();
-    const fileId = await findDriveFile(drive, name);
-    await writeDriveJson(drive, name, value, fileId);
-    return;
-  }
-
-  if (process.env.NODE_ENV !== "development") {
-    throw new Error("Google Drive no está configurado para persistencia.");
-  }
-
-  const localPath = getLocalPath(name);
-  await mkdir(path.dirname(localPath), { recursive: true });
-  await writeFile(localPath, JSON.stringify(value, null, 2), "utf8");
+  assertDriveConfigured();
+  const drive = getDriveClient();
+  const fileId = await findDriveFile(drive, name);
+  await writeDriveJson(drive, name, value, fileId);
 }

@@ -7,8 +7,7 @@ Portal de gestión para un gremio de electricistas. La aplicación incluye acces
 - Next.js 16 y React 19
 - TypeScript
 - Tailwind CSS 4
-- Google Drive para persistir entidades JSON en producción
-- Archivos JSON locales en `.local-data/` para desarrollo sin Drive
+- Google Drive para persistir todas las entidades JSON
 
 ## Requisitos
 
@@ -18,13 +17,13 @@ Portal de gestión para un gremio de electricistas. La aplicación incluye acces
 
 ## Configuración
 
-Creá `.env.local` en la raíz del proyecto. No se incluye un `.env.example` en el repositorio.
+Creá `.env.local` en la raíz del proyecto con las variables de la plantilla `.env.example`.
 
 ```env
 SESSION_SECRET=un-secreto-aleatorio-de-al-menos-32-bytes
 NEXT_PUBLIC_IDLE_TIMEOUT_MINUTES=3
 
-# Opcional en desarrollo; obligatorio fuera de NODE_ENV=development
+# Obligatorio en todos los entornos
 GOOGLE_DRIVE_FILE_ID=id-de-la-carpeta-de-drive
 GOOGLE_CLIENT_EMAIL=cuenta-de-servicio@proyecto.iam.gserviceaccount.com
 GOOGLE_PRIVATE_KEY="-----BEGIN PRIVATE KEY-----\n...\n-----END PRIVATE KEY-----\n"
@@ -37,7 +36,7 @@ GOOGLE_PRIVATE_KEY="-----BEGIN PRIVATE KEY-----\n...\n-----END PRIVATE KEY-----\
 
 Al completar una orden se selecciona una garantía de 3, 6 o 12 meses, que queda guardada y se usa en la factura. Las órdenes completadas existentes sin un plazo guardado se migran a 3 meses al cargarse.
 
-En desarrollo, si no se configura Google Drive, la aplicación lee y escribe en `.local-data/`. En otros entornos Drive es obligatorio: la aplicación informa el error y no recurre a almacenamiento efímero.
+Google Drive es obligatorio en todos los entornos. Si falta alguna variable requerida o no se puede acceder a Drive, la operación falla explícitamente; la aplicación no usa almacenamiento local ni efímero como alternativa.
 
 ### Usuario administrador inicial
 
@@ -114,7 +113,7 @@ Estados disponibles:
 - `aceptado`
 - `rechazado`
 
-La fecha de vigencia es opcional; al vencer, los presupuestos en borrador o enviados se muestran como vencidos. Aceptar un presupuesto crea una orden de trabajo con sus productos como materiales. Una vez aceptado, el presupuesto no puede editarse ni borrarse y queda como referencia de la orden.
+La fecha de vigencia es opcional; al vencer, los presupuestos en borrador o enviados se muestran como vencidos. Al aprobar un presupuesto con productos, se consulta el stock y se solicita confirmación antes de usarlo. Si se confirma, se descuentan las cantidades disponibles; si no alcanzan, se descuenta lo disponible y se informa cuánto falta. Si se rechaza el uso del stock, el inventario no cambia. La orden registra la cantidad tomada del stock por producto. Una vez aceptado, el presupuesto no puede editarse ni borrarse y queda como referencia de la orden.
 
 ### Clientes e historial
 
@@ -122,7 +121,7 @@ Los clientes se registran con nombre, apellido y teléfono, incluyendo al crear 
 
 ### Órdenes de trabajo
 
-Al aceptar un presupuesto se genera una orden asociada al cliente y al presupuesto de origen, con sus materiales. El perfil `Admin` puede asignarla a un usuario `Operario`, definir las tareas, la dirección, la fecha programada y el estado.
+Al aceptar un presupuesto se genera una orden asociada al cliente y al presupuesto de origen, con sus materiales y el origen de stock de cada producto. El perfil `Admin` puede asignarla a un usuario `Operario`, definir las tareas, la dirección, la fecha programada y el estado.
 
 Estados de una orden: `pendiente`, `programada`, `en_curso`, `completada` y `cancelada`. El `Operario` ve solamente las órdenes asignadas a su usuario y puede avanzar su estado siguiendo las transiciones habilitadas por la API.
 
@@ -181,7 +180,7 @@ Las rutas de administración requieren una sesión `Admin` y responden `403` si 
 
 ## Persistencia
 
-Cada entidad se guarda como un archivo JSON. En desarrollo sin Google Drive, los archivos locales se escriben en `.local-data/`; con Drive configurado, se guardan en la carpeta indicada por `GOOGLE_DRIVE_FILE_ID`.
+Cada entidad se guarda como un archivo JSON en la carpeta indicada por `GOOGLE_DRIVE_FILE_ID`. Al leer una entidad cuyo archivo todavía no existe, la aplicación lo inicializa en Drive con el valor inicial correspondiente.
 
 | Archivo | Contenido |
 |---|---|

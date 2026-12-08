@@ -3,7 +3,7 @@ import { getAdminSessionUser } from "@/lib/session";
 import { readJsonEntity, writeJsonEntity } from "@/lib/drive-json-store";
 import type { BudgetRecord, ClientRecord } from "@/lib/budgets";
 import { buildBudgetLines, parseBudget } from "@/lib/budgets-api";
-import { ensureWorkOrderForBudget } from "@/lib/work-orders";
+import { persistBudgetApproval } from "@/lib/budget-approval";
 
 export async function GET() {
   const admin = await getAdminSessionUser();
@@ -31,6 +31,11 @@ export async function POST(request: Request) {
 
   const input = parseBudget(payload);
   if (!input) return Response.json({ message: "Completá cliente, descripción, fecha y al menos un producto o servicio con cantidad válida." }, { status: 400 });
+  const approvalBody = payload as Record<string, unknown>;
+  const shouldApprove = input.estado === "aceptado";
+  if (shouldApprove && input.productos.length > 0 && typeof approvalBody.usar_stock !== "boolean") {
+    return Response.json({ message: "Confirmá si querés usar productos del stock antes de aprobar el presupuesto." }, { status: 400 });
+  }
 
   try {
     const clients = await readJsonEntity<ClientRecord[]>("clientes.json", async () => []);
@@ -56,11 +61,23 @@ export async function POST(request: Request) {
       fecha_modificacion: new Date().toISOString(),
       usuario_modificacion: admin.idusuario,
     };
-    await writeJsonEntity("presupuestos.json", [...items, budget]);
-    if (budget.estado === "aceptado") await ensureWorkOrderForBudget(budget, admin.idusuario, client.direccion ?? "");
+    const nextBudgets = [...items, budget];
+    if (budget.estado === "aceptado") {
+      const approval = await persistBudgetApproval({
+        previousBudgets: items,
+        nextBudgets,
+        budget,
+        userId: admin.idusuario,
+        clientAddress: client.direccion ?? "",
+        usarStock: approvalBody.usar_stock === true,
+      });
+      return Response.json({ budget, ...approval }, { status: 201 });
+    }
+
+    await writeJsonEntity("presupuestos.json", nextBudgets);
     return Response.json({ budget }, { status: 201 });
   } catch (error) {
     console.error("Budget create error:", error);
-    return Response.json({ message: "No se pudo guardar el presupuesto." }, { status: 503 });
+    return Response.json({ message: "No se pudo guardar el presupuesto. Verificá el inventario antes de reintentar." }, { status: 503 });
   }
 }

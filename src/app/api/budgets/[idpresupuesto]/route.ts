@@ -2,7 +2,7 @@ import { getAdminSessionUser } from "@/lib/session";
 import { readJsonEntity, writeJsonEntity } from "@/lib/drive-json-store";
 import type { BudgetRecord, ClientRecord } from "@/lib/budgets";
 import { createBudgetUpdate } from "@/lib/budgets-api";
-import { ensureWorkOrderForBudget } from "@/lib/work-orders";
+import { persistBudgetApproval } from "@/lib/budget-approval";
 
 type RouteContext = { params: Promise<{ idpresupuesto: string }> };
 
@@ -22,6 +22,7 @@ export async function PATCH(request: Request, { params }: RouteContext) {
     const { input, lines } = await createBudgetUpdate(payload);
     if (!input) return Response.json({ message: "Completá cliente, descripción, fecha y al menos un producto o servicio con cantidad válida." }, { status: 400 });
     if (!lines) return Response.json({ message: "Uno de los productos o servicios seleccionados ya no existe." }, { status: 400 });
+    const updateBody = payload as Record<string, unknown>;
 
     const clients = await readJsonEntity<ClientRecord[]>("clientes.json", async () => []);
     const client = clients.find((candidate) => candidate.idclientes === input.idclientes);
@@ -34,6 +35,10 @@ export async function PATCH(request: Request, { params }: RouteContext) {
     if (index < 0) return Response.json({ message: "Presupuesto no encontrado." }, { status: 404 });
     if (budgets[index].estado === "aceptado") {
       return Response.json({ message: "Un presupuesto aceptado no se puede modificar; creá uno nuevo para una revisión." }, { status: 409 });
+    }
+    const shouldApprove = (input.estado ?? budgets[index].estado) === "aceptado";
+    if (shouldApprove && lines.productos.length > 0 && typeof updateBody.usar_stock !== "boolean") {
+      return Response.json({ message: "Confirmá si querés usar productos del stock antes de aprobar el presupuesto." }, { status: 400 });
     }
 
     const total = [...lines.productos, ...lines.servicios].reduce((sum, item) => sum + item.valor_total, 0);
@@ -52,13 +57,25 @@ export async function PATCH(request: Request, { params }: RouteContext) {
       fecha_modificacion: new Date().toISOString(),
       usuario_modificacion: admin.idusuario,
     };
-    budgets[index] = budget;
-    await writeJsonEntity("presupuestos.json", budgets);
-    if (budget.estado === "aceptado") await ensureWorkOrderForBudget(budget, admin.idusuario, client.direccion ?? "");
+    const nextBudgets = [...budgets];
+    nextBudgets[index] = budget;
+    if (budget.estado === "aceptado") {
+      const approval = await persistBudgetApproval({
+        previousBudgets: budgets,
+        nextBudgets,
+        budget,
+        userId: admin.idusuario,
+        clientAddress: client.direccion ?? "",
+        usarStock: updateBody.usar_stock === true,
+      });
+      return Response.json({ budget, ...approval });
+    }
+
+    await writeJsonEntity("presupuestos.json", nextBudgets);
     return Response.json({ budget });
   } catch (error) {
     console.error("Budget update error:", error);
-    return Response.json({ message: "No se pudo actualizar el presupuesto." }, { status: 503 });
+    return Response.json({ message: "No se pudo actualizar el presupuesto. Verificá el inventario antes de reintentar." }, { status: 503 });
   }
 }
 

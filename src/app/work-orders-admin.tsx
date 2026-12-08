@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState, type FormEvent } from "react";
-import { Download, LoaderCircle, MapPin, Pencil, Search, X } from "lucide-react";
+import { Download, Eye, LoaderCircle, MapPin, Pencil, Search, X } from "lucide-react";
 import SignaturePad from "@/app/signature-pad";
 import type { SignaturePoint, WorkOrderStatus, WorkOrderView } from "@/lib/work-orders";
 import { WORK_ORDER_CALENDAR_DURATION_MINUTES } from "@/lib/calendar";
@@ -16,6 +16,7 @@ type WorkOrderForm = {
   usuario_asignado: string;
   estado: WorkOrderStatus;
 };
+const workOrderQuantityFormatter = new Intl.NumberFormat("es-AR", { maximumFractionDigits: 4 });
 type SignatureFlow = {
   workOrder: WorkOrderView;
   adminForm: WorkOrderForm | null;
@@ -24,6 +25,17 @@ type SignatureFlow = {
   responsibleStrokes?: SignaturePoint[][];
   warrantyMonths?: WarrantyMonths | "";
 };
+
+function getStockSourceLabel(workOrder: WorkOrderView, material: WorkOrderView["materiales"][number]) {
+  const quantityFromStock = material.cantidad_desde_stock;
+  if (quantityFromStock === undefined) return "Origen de stock no registrado";
+  if (quantityFromStock <= 0) {
+    return workOrder.uso_stock_confirmado ? "Sin unidades disponibles al aprobar" : "No se usó stock";
+  }
+  if (quantityFromStock >= material.cantidad) return "Proviene totalmente de stock";
+  const missing = material.cantidad - quantityFromStock;
+  return `Stock parcial: ${workOrderQuantityFormatter.format(quantityFromStock)} de ${workOrderQuantityFormatter.format(material.cantidad)} (faltan ${workOrderQuantityFormatter.format(missing)})`;
+}
 
 const statusLabels: Record<WorkOrderStatus, string> = {
   pendiente: "Pendiente",
@@ -45,6 +57,7 @@ export default function WorkOrdersAdmin({ isAdmin }: { isAdmin: boolean }) {
   const [users, setUsers] = useState<ManagedUser[]>([]);
   const [query, setQuery] = useState("");
   const [selected, setSelected] = useState<WorkOrderView | null>(null);
+  const [viewingItems, setViewingItems] = useState<WorkOrderView | null>(null);
   const [form, setForm] = useState<WorkOrderForm | null>(null);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -299,6 +312,20 @@ export default function WorkOrdersAdmin({ isAdmin }: { isAdmin: boolean }) {
                 <div><dt>Técnico</dt><dd>{assignee?.usuario ?? (workOrder.usuario_asignado ? "Técnico asignado" : "Sin asignar")}</dd></div>
                 <div className="work-order-card-address"><dt>Dirección del trabajo</dt><dd>{workOrder.direccion || "Dirección pendiente"}</dd></div>
               </dl>
+              {lineCount > 0
+                ? <div className="work-order-card-lines">
+                  <button
+                    aria-label={`Ver productos y servicios de ${workOrder.descripcion}`}
+                    className="work-order-view-items"
+                    onClick={() => setViewingItems(workOrder)}
+                    type="button"
+                  >
+                    <Eye aria-hidden="true" size={15} />
+                    Ver productos y servicios
+                    <span>{lineCount}</span>
+                  </button>
+                </div>
+                : <p className="work-order-card-no-lines">Esta orden no tiene productos ni servicios asociados.</p>}
               <footer className="work-order-card-actions">
                 {workOrder.estado === "completada" && <button
                   aria-label={`Descargar factura de ${workOrder.descripcion}`}
@@ -356,11 +383,42 @@ export default function WorkOrdersAdmin({ isAdmin }: { isAdmin: boolean }) {
               <label className="budget-field work-order-field-wide">Tareas<input maxLength={2000} onChange={(event) => setForm({ ...form, tareas: event.target.value })} required value={form.tareas} /></label>
               <label className="budget-field work-order-field-wide">Técnico asignado<select onChange={(event) => setForm({ ...form, usuario_asignado: event.target.value })} value={form.usuario_asignado}><option value="">Sin asignar</option>{users.map((user) => <option key={user.idusuario} value={user.idusuario}>{user.usuario}</option>)}</select></label>
             </div>
-            <section className="work-order-materials"><h3>Productos del presupuesto</h3>{selected.materiales.length ? selected.materiales.map((material, index) => <div key={`${material.idproducto}-${index}`}><span>{material.descripcion_producto}</span><strong>{material.cantidad}</strong></div>) : <p>No hay productos asociados.</p>}</section>
+            <section className="work-order-materials"><h3>Productos del presupuesto</h3>{selected.materiales.length ? selected.materiales.map((material, index) => <div key={`${material.idproducto}-${index}`}><span><span>{material.descripcion_producto}</span><small>{getStockSourceLabel(selected, material)}</small></span><strong>{material.cantidad}</strong></div>) : <p>No hay productos asociados.</p>}</section>
             {(selected.servicios?.length ?? 0) > 0 && <section className="work-order-materials"><h3>Servicios del presupuesto</h3>{selected.servicios?.map((service, index) => <div key={`${service.idservicio}-${index}`}><span>{service.descripcion_servicio} ({service.unidad_servicio})</span><strong>{service.cantidad}</strong></div>)}</section>}
             {error && <p className="users-message users-message-error" role="alert">{error}</p>}
             <div className="user-editor-actions"><button className="users-cancel-button" disabled={saving} onClick={() => { setSelected(null); setForm(null); }} type="button">Cancelar</button><button className="users-save-button" disabled={saving} type="submit">{saving && <LoaderCircle className="loading-spinner" size={14} />}{saving ? "Guardando..." : "Guardar orden"}</button></div>
           </form>
+        </section>
+      </div>}
+      {viewingItems && <div className="users-modal-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) setViewingItems(null); }}>
+        <section aria-labelledby="work-order-items-title" aria-modal="true" className="users-modal work-order-modal" role="dialog">
+          <header className="users-modal-heading modal-heading-info">
+            <div>
+              <span className="eyebrow">ORDEN DE TRABAJO</span>
+              <h2 id="work-order-items-title">Productos y servicios</h2>
+              <p>{viewingItems.descripcion}{viewingItems.cliente ? ` · ${viewingItems.cliente.nombre} ${viewingItems.cliente.apellido}` : ""}</p>
+            </div>
+            <button aria-label="Cerrar" className="users-icon-button" onClick={() => setViewingItems(null)} type="button"><X size={18} /></button>
+          </header>
+          <div className="work-order-editor work-order-items-view">
+            {viewingItems.materiales.length > 0 && <section className="work-order-materials">
+              <h3>Productos y origen</h3>
+              {viewingItems.materiales.map((material, index) => <div key={`${material.idproducto}-${index}`}>
+                <span><span>{material.descripcion_producto}</span><small>{getStockSourceLabel(viewingItems, material)}</small></span>
+                <strong>{material.cantidad}</strong>
+              </div>)}
+            </section>}
+            {(viewingItems.servicios?.length ?? 0) > 0 && <section className="work-order-materials">
+              <h3>Servicios del presupuesto</h3>
+              {viewingItems.servicios?.map((service, index) => <div key={`${service.idservicio}-${index}`}>
+                <span>{service.descripcion_servicio} ({service.unidad_servicio})</span>
+                <strong>{service.cantidad}</strong>
+              </div>)}
+            </section>}
+            <div className="user-editor-actions">
+              <button className="users-cancel-button" onClick={() => setViewingItems(null)} type="button">Cerrar</button>
+            </div>
+          </div>
         </section>
       </div>}
       {signatureFlow && !signatureFlow.responsibleStrokes && <SignaturePad
